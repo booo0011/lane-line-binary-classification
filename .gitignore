@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+.venv-gpu/
+venv/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# LaTeX aux files
+*.aux
+*.log
+*.out
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+
+# Node
+node_modules/
+package-lock.json
+package.json
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data files (large)
+data/tusimple/train_set/
+data/tusimple/test_set/
+data/tusimple/clips/
+data/bdd100k/
+*.zip
+
+# TensorBoard
+runs/
+output/runs/
+
+# Model checkpoints (large binary files)
+checkpoints/*.pth
+
+# Output
+output/*.pth
+output/*.onnx
+output/aug_images/
+output/val_aug_images/
+output/*.csv
+output/*.log
+output/*.md
+
+# Large files (exceed GitHub practical limits)
+train.ipynb
+实验汇报.pptx
+
+# Data and environment directory (contains venv + raw data)
+车道预测数据和环境/
+
+# Uploads
+.uploads/

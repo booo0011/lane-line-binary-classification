@@ -1,0 +1,516 @@
+\documentclass[12pt,a4paper]{ctexart}
+
+% === 页面设置 ===
+\usepackage[top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\setlength{\headheight}{14.5pt}
+\addtolength{\topmargin}{-2.5pt}
+
+% === 页眉页脚 ===
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{基于 TuSimple 的轻量级车道内/外二分类感知系统}
+\fancyhead[R]{实验报告}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% === 标题信息 ===
+\title{\textbf{实验报告：\\[6pt]基于 TuSimple 的轻量级车道内/外二分类感知系统}}
+\author{}
+\date{}
+
+% === 代码高亮 ===
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+
+\maketitle
+
+% ============================================================
+\section{实验目的与背景}
+% ============================================================
+
+\textbf{项目内容}：车道线二分类感知（40）
+
+\textbf{场景描述}：在自动驾驶感知中，有时不需要精确的车道线形，只需判断当前行驶位置是否处于车道区域内（车道内/车道外）。
+
+\textbf{设计要求}：请设计一个简单的深度学习模型，基于开源车道线数据集，输入车载前视图像的局部区域（例如车辆前方ROI），输出"车道内"或"车道外"的二分类结果，可帮助快速验证感知环境下的基础决策能力。
+
+\textbf{提交材料}：源代码压缩包（注明Python版本及依赖库等）；PPT设计文档（PDF或PPT格式）；简短实验报告（包含关键结果）。
+
+\textbf{加分项（可选）}：使用TensorBoard记录训练过程；将模型导出为ONNX，并用ONNX Runtime推理；对输入图像加入简单增强（亮度、翻转）提高泛化能力。
+
+在自动驾驶感知模块中，获取车辆相对车道的粗略位置（车道内/车道外）对于快速基础决策至关重要。本实验旨在基于开源的 TuSimple 车道线数据集，设计并训练一个简单的深度学习二分类模型。模型通过接收车辆前方图像的局部区域（ROI），输出车辆是否偏离车道的二分类结果。
+
+% ============================================================
+\section{数据处理与增强策略}
+% ============================================================
+
+\subsection{数据集说明}
+
+本实验使用 TuSimple 车道线数据集，该数据集以高速公路直行场景为主，原始数据存在严重的类别不平衡问题。
+
+\textbf{原始数据分布}：
+\begin{itemize}
+    \item 原始训练集：IN\_LANE 2887 例，OUT\_OF\_LANE 仅 13 例（比例约 222:1）
+    \item 严重长尾分布导致模型极易退化为全预测 IN\_LANE
+\end{itemize}
+
+\subsection{ROI 提取策略}
+
+\begin{itemize}
+    \item \textbf{输入尺寸}：裁剪后的图像 ROI（224×224 RGB）
+    \item \textbf{ROI 区域}：对应原图 y 轴 \code{[160:710]} 的有效路面区域
+    \item \textbf{目的}：去除天空、引擎盖等无关背景信息，聚焦于车道线区域
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/ROI 提取策略示意图.png}
+    \caption{ROI 提取策略示意图}
+    \label{fig:roi}
+\end{figure}
+
+\subsection{Ego-point 标注策略}
+
+\begin{itemize}
+    \item 自车投影点坐标：\code{(w // 2, max(h\_samples))}，即图像底部中心
+    \item 通过 \code{cv2.pointPolygonTest} 判断自车点是否在车道线多边形内
+    \item 采用线性外推补全多边形缝隙，消除系统性标签污染
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/Ego-point Label Visualization.png}
+    \caption{Ego-point 标签可视化}
+    \label{fig:ego}
+\end{figure}
+
+\subsection{平衡数据集构造逻辑}
+
+\textbf{几何平移增广}：
+\begin{itemize}
+    \item 平移范围：dx ∈ [-350, 350]（40 个离散步长）
+    \item 过滤策略：过滤 $|\text{dx}| < 60$ 的微小变化
+    \item 边缘处理：使用 \code{cv2.BORDER\_REFLECT\_101} 镜像填充，防止模型学习黑边捷径
+    \item 每张源图像最多生成 2 个增强样本
+\end{itemize}
+
+\textbf{透视扭曲增广}：
+\begin{itemize}
+    \item 对图像顶部角落施加梯形扭曲（keystoning），模拟道路锥形变化
+    \item 扭曲范围 dx ∈ [10, 150]，随机方向
+    \item 约 30\% 的增强样本采用透视扭曲，70\% 采用水平平移
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{figures/balanced_dataset_logic (1).png}
+    \caption{平衡数据集构造逻辑图}
+    \label{fig:balanced}
+\end{figure}
+
+\subsection{数据增强策略}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/翻转和亮度调整增强效果示意图.png}
+    \caption{翻转和亮度调整增强效果示意图}
+    \label{fig:aug}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{在线增强策略对比}
+    \begin{tabularx}{\textwidth}{l X}
+        \toprule
+        模型版本 & 在线增强 \\
+        \midrule
+        Final & Resize(256) → RandomCrop(224) → ColorJitter(0.2) \\
+        Final Enhanced & Resize(256) → RandomCrop(224) → ColorJitter(0.3) → RandomHorizontalFlip(0.5) \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\textbf{重采样策略}：
+\begin{itemize}
+    \item 使用 \code{WeightedRandomSampler} 强制按 2:1 比例采样 IN\_LANE 和 OUT\_OF\_LANE
+    \item 权重设置：$\text{weight}_0 = 1.0 / \text{count}_0$, $\text{weight}_1 = 2.0 / \text{count}_1$
+\end{itemize}
+
+\textbf{最终数据集规模}：
+
+\begin{table}[H]
+    \centering
+    \caption{最终数据集规模}
+    \begin{tabular}{lcccc}
+        \toprule
+        数据集 & IN\_LANE & OUT\_OF\_LANE & 总计 & OUT占比 \\
+        \midrule
+        训练集 & 2887 & 1206 & 4093 & 29.46\% \\
+        验证集 & 722 & 180 & 902 & 19.96\% \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+其中训练集增强样本构成：透视扭曲 816 例，水平平移 377 例；验证集增强样本全部为透视扭曲。
+
+\textbf{数据划分}：按视频 Clip 严格划分（80\% 训练 / 20\% 验证），杜绝数据泄露。验证集注入透视扭曲生成的负样本，构建更具挑战性的测试基准。
+
+% ============================================================
+\section{模型设计与TensorBoard训练监控}
+% ============================================================
+
+\subsection{模型架构}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{figures/lane_classifier_architecture.png}
+    \caption{模型架构图}
+    \label{fig:arch}
+\end{figure}
+
+\textbf{Backbone}：预训练的 MobileNetV2（ImageNet-1K V1）
+
+\textbf{注意力机制}：LightSpatialAttention（约 200 参数）
+\begin{itemize}
+    \item 对通道维度进行 Average Pool 和 Max Pool
+    \item 通过 7×7 大核卷积和 Sigmoid 激活生成空间权重图
+    \item 引导模型"看哪里"（关注车道边界）
+\end{itemize}
+
+\textbf{分类头}：
+\begin{itemize}
+    \item AdaptiveAvgPool2d → Dropout(0.2) → Linear(1280, 1)
+    \item 输出单个 logit，通过 sigmoid 转换为概率
+\end{itemize}
+
+\textbf{模型规模}：
+\begin{itemize}
+    \item 总参数量：约 3.5M
+    \item 可训练参数：约 2.0M
+    \item 模型文件大小：约 8.5 MB（ONNX 格式）
+\end{itemize}
+
+\subsection{训练配置}
+
+\textbf{超参数}：
+
+\begin{table}[H]
+    \centering
+    \caption{训练超参数}
+    \begin{tabular}{ll}
+        \toprule
+        参数 & 值 \\
+        \midrule
+        Batch Size & 32 \\
+        Epochs & 10 \\
+        Learning Rate & $1 \times 10^{-3}$ \\
+        Weight Decay & $1 \times 10^{-4}$ \\
+        Early Stop Patience & 3（监控 val\_f1\_0） \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{优化器与损失函数}：
+\begin{itemize}
+    \item 优化器：AdamW
+    \item 损失函数：Focal Loss（$\alpha=0.5$, $\gamma=2.0$）
+    \item 目的：动态放大难以分类的边界样本梯度，缓解类别不平衡
+\end{itemize}
+
+\textbf{混合精度训练}：
+\begin{itemize}
+    \item 使用 \code{torch.amp.autocast} 和 \code{GradScaler}
+    \item 加速训练并减少显存占用
+\end{itemize}
+
+\subsection{训练监控}
+
+\textbf{TensorBoard 可视化}：
+\begin{itemize}
+    \item 记录指标：Loss（Train/Val）、Accuracy、F1\_0、Recall\_0、AUC
+    \item 日志目录：\code{output/runs/\{final|final\_enhanced\}}
+    \item 实现训练过程的全面可视化，便于分析模型收敛情况
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/Train_FE.png}
+        \caption{训练 Loss 曲线}
+        \label{fig:train_loss}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/Val_F1_0_FE.png}
+        \caption{验证集 F1\_0 曲线}
+        \label{fig:val_f1}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/Val_AUC_FE.png}
+        \caption{验证集 AUC 曲线}
+        \label{fig:val_auc}
+    \end{subfigure}
+    \caption{TensorBoard 训练监控曲线}
+    \label{fig:tensorboard}
+\end{figure}
+
+\textbf{早停策略}：
+\begin{itemize}
+    \item 监控指标：验证集 F1\_0（OUT\_OF\_LANE 类别的 F1 分数）
+    \item 触发条件：连续 3 个 epoch 无提升
+    \item 保存策略：保存最佳模型到 \code{output/best\_model\_\{mode\}.pth}
+\end{itemize}
+
+% ============================================================
+\section{实验结果（关键数据）}
+% ============================================================
+
+\subsection{模型对比}
+
+实验对比了两个版本的模型：
+
+\begin{table}[H]
+    \centering
+    \caption{模型版本对比}
+    \begin{tabularx}{\textwidth}{l X l X}
+        \toprule
+        模型版本 & 数据增强 & 训练策略 & 最佳模型文件 \\
+        \midrule
+        Final & 平衡数据 + ColorJitter(0.2) & 平衡验证集 & best\_model\_final.pth \\
+        Final Enhanced & 平衡数据 + ColorJitter(0.3) + RandomHorizontalFlip(0.5) & 平衡验证集 & best\_model\_final\_enhanced.pth \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsection{各模型评估结果}
+
+基于增强后的验证集（902 张），两个模型的评估结果如下：
+
+\textbf{Final 模型（综合表现最优）}：
+
+\textbf{整体指标}：
+\begin{itemize}
+    \item Accuracy：96.45\%
+    \item ROC-AUC：0.9662
+\end{itemize}
+
+\textbf{类别 0（OUT\_OF\_LANE，偏离车道）--- 关键安全类别}：
+\begin{itemize}
+    \item Precision：0.9868（仅 2 例 IN\_LANE 被误报为 OUT\_OF\_LANE）
+    \item Recall：0.8333（成功捕获 83.3\% 的偏离事件）
+    \item F1-Score：0.9036
+\end{itemize}
+
+\textbf{类别 1（IN\_LANE，正常行驶）}：
+\begin{itemize}
+    \item Precision：0.96
+    \item Recall：0.9972
+    \item F1-Score：约 0.978
+\end{itemize}
+
+\textbf{混淆矩阵（基于验证集）}：
+
+\begin{table}[H]
+    \centering
+    \caption{Final 模型混淆矩阵}
+    \begin{tabular}{lcc}
+        \toprule
+        & 预测: OUT & 预测: IN \\
+        \midrule
+        实际: OUT & 150 & 30 \\
+        实际: IN  & 2   & 720 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{Final Enhanced 模型}：
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{figures/final_enhanced_confusion_matrix.png}
+    \caption{Final Enhanced 模型混淆矩阵}
+    \label{fig:fe_cm}
+\end{figure}
+
+\begin{itemize}
+    \item Accuracy：93.90\%，F1\_0：0.8208，Recall\_0：0.7000，AUC：0.9662
+    \item 更强在线增强（RandomHorizontalFlip）导致召回率下降，模型在验证集上表现弱于 Final
+\end{itemize}
+
+\begin{table}[H]
+    \centering
+    \caption{Final Enhanced 模型混淆矩阵}
+    \begin{tabular}{lcc}
+        \toprule
+        & 预测: OUT & 预测: IN \\
+        \midrule
+        实际: OUT & 126 & 54 \\
+        实际: IN  & 1   & 721 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{子集分析}
+
+在验证集的 176 张透视扭曲负样本上：
+
+\begin{table}[H]
+    \centering
+    \caption{透视扭曲子集上的模型表现}
+    \begin{tabular}{lccc}
+        \toprule
+        模型 & Perspective Acc & Perspective F1\_0 & Perspective Recall\_0 \\
+        \midrule
+        Final & 85.23\% & 0.9202 & 0.8523 \\
+        Final Enhanced & 71.59\% & 0.8344 & 0.7159 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+透视扭曲样本是验证集中最难的部分，Final 模型在此子集上的 F1\_0 达到 0.9202，表现优于 Final Enhanced。
+
+\subsection{训练过程分析}
+
+\textbf{收敛情况}：
+\begin{itemize}
+    \item 训练 Loss 在前 2--3 个 epoch 快速下降（0.0150 → 0.0110 → 0.0080）
+    \item 验证 Loss 在第 2 个 epoch 后开始上升（0.0112 → 0.0186 → 0.0239），出现过拟合迹象
+    \item 早停机制在第 4 个 epoch 触发，最佳 F1\_0 = 0.9645 出现在第 1 个 epoch
+\end{itemize}
+
+\textbf{关键观察}：
+\begin{itemize}
+    \item Focal Loss 有效缓解了类别不平衡问题
+    \item LightSpatialAttention 帮助模型聚焦车道边界区域
+    \item 几何平移和透视扭曲增广显著提升了 OUT\_OF\_LANE 类别的召回率
+    \item 过强的在线增强（RandomHorizontalFlip）对最终模型产生了负面影响，可能是水平翻转破坏了车道线的空间先验（车道线通常在图像下半部分）
+\end{itemize}
+
+% ============================================================
+\section{模型部署与推理验证}
+% ============================================================
+
+\subsection{ONNX 导出}
+
+为了验证模型在工业落地中的可用性，实验将训练获得的最佳 PyTorch 模型成功导出为 ONNX 格式。
+
+\textbf{导出配置}：
+\begin{itemize}
+    \item Opset Version：17
+    \item 动态 Batch Size：支持（dynamic\_axes）
+    \item 常量折叠：启用（do\_constant\_folding=True）
+    \item 导出方式：TorchScript 导出器（兼容性最优）
+    \item 输入/输出名称：input / output
+\end{itemize}
+
+\textbf{导出文件}：\code{output/best\_model\_final\_enhanced.onnx}（8.46 MB）
+
+\subsection{ONNX Runtime 推理验证}
+
+使用 ONNX Runtime 在 CPU 环境下进行了推理验证，ONNX 推理结果与 PyTorch 原生推理完全一致（logit 精确匹配）。
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\textwidth]{figures/onnx_val_inference_results.png}
+    \caption{ONNX 验证集推理结果}
+    \label{fig:onnx}
+\end{figure}
+
+\textbf{推理性能测试（纯 CPU 环境）}：
+
+\begin{table}[H]
+    \centering
+    \caption{推理性能}
+    \begin{tabular}{lcc}
+        \toprule
+        场景 & 延迟 & 吞吐量 \\
+        \midrule
+        单张推理 & $\sim$2--8 ms & --- \\
+        批次推理 (batch=32) & 57.6 ms/batch & 556 FPS \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{效果验证}：
+\begin{itemize}
+    \item ONNX 推理结果与 PyTorch 原生推理完全一致
+    \item 推理速度远超车载实时性需求（通常要求 $>30$ FPS）
+    \item 556 FPS 的批次吞吐量可支持多路视频并发处理
+\end{itemize}
+
+\subsection{部署潜力}
+
+\textbf{硬件适配性}：
+\begin{itemize}
+    \item 纯 CPU 推理性能优异，无需 GPU 加速
+    \item 适合部署到低功耗边缘设备（如车载 ECU）
+\end{itemize}
+
+\textbf{进一步优化空间}：
+\begin{itemize}
+    \item 使用 TensorRT 或 OpenVINO 进行 INT8 量化
+    \item 预计可获得 2--3 倍的帧率提升
+    \item 内存占用可进一步压缩
+\end{itemize}
+
+% ============================================================
+\section{结论}
+% ============================================================
+
+本实验成功实现了一个轻量级、高效率的车道线二分类模型，验证了以下技术路线的有效性：
+
+\subsection{技术创新点}
+
+\begin{itemize}
+    \item \textbf{任务降维}：将复杂的车道线检测任务降维为简单的二分类问题，大幅降低算力需求
+    \item \textbf{数据工程}：通过 Ego-point 几何抽象、镜像平移增广和透视扭曲增广，有效缓解了长尾边界分布问题
+    \item \textbf{轻量化设计}：3.5M 参数的模型在 CPU 上实现 550+ FPS 批次推理速度
+\end{itemize}
+
+\subsection{实验成果}
+
+\begin{itemize}
+    \item \textbf{模型性能}：Final 模型在验证集（902 张，含 180 张强负样本）上达到 96.45\% 准确率，OUT\_OF\_LANE 类别 F1-Score 为 0.9036，Recall 为 0.8333
+    \item \textbf{透视扭曲子集}：在最具挑战性的 176 张透视扭曲负样本上，F1\_0 达到 0.9202
+    \item \textbf{推理效率}：CPU 端批次推理 556 FPS，单张推理约 2--8 ms，完全满足实时性要求
+\end{itemize}
+
+\subsection{工程价值}
+
+本模型已完全具备作为自动驾驶 L2+ 级系统中的"安全备份/辅助决策监控节点"向边缘设备进行落地的工程潜力。其轻量级、高效率的特点使其非常适合部署到资源受限的车载 ECU 或低功耗终端设备。
+
+\subsection{未来改进方向}
+
+\begin{itemize}
+    \item 引入更多样化的负样本（如 BDD100K 数据集的真实偏离场景）
+    \item 减少或取消水平翻转增强（实验表明其损害了车道线空间先验）
+    \item 探索更合适的在线增强策略（如轻微旋转、仿射变换）
+    \item 进行跨数据集泛化能力测试
+    \item 使用 TensorRT INT8 量化进一步压缩模型
+\end{itemize}
+
+\vspace{1cm}
+\begin{center}
+\rule{0.5\textwidth}{0.4pt}\\[6pt]
+\textbf{项目总结}：本项目成功验证了"复杂场景降维 + 针对性数据工程 + 轻量级模型"在边缘感知任务中的巨大价值，为自动驾驶感知系统的轻量化部署提供了可行的技术方案。
+\end{center}
+
+\end{document}
